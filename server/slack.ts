@@ -5,9 +5,11 @@
 import { logError } from "./db";
 
 const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN;
-const SLACK_CHANNEL = process.env.SLACK_CHANNEL ?? "listing-team-secure";
+// Confirmed channel ID for #listing-team-secure (verified via Slack workspace lookup)
+const SLACK_CHANNEL = process.env.SLACK_CHANNEL_ID ?? process.env.SLACK_CHANNEL ?? "C05VD4B7S3V";
 
 export const LISTING_CHANNEL_NAME = "listing-team-secure";
+export const LISTING_CHANNEL_ID = "C05VD4B7S3V";
 
 export const REQUEST_TYPES = [
   "Create a Listing",

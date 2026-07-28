@@ -7,6 +7,7 @@ import { Router } from "express";
 import { createTicket, logError } from "./db";
 import {
   LISTING_CHANNEL_NAME,
+  LISTING_CHANNEL_ID,
   openTicketModal,
   postChannelNotification,
   REQUEST_TYPES,
@@ -19,7 +20,8 @@ const slackRouter = Router();
 function verifyChannel(channelName: string): boolean {
   // Strip leading # if present
   const clean = channelName.replace(/^#/, "");
-  return clean === LISTING_CHANNEL_NAME;
+  // Accept by channel name or confirmed channel ID
+  return clean === LISTING_CHANNEL_NAME || clean === LISTING_CHANNEL_ID;
 }
 
 /**
