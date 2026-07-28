@@ -234,6 +234,52 @@ export async function sendSurveyDm(
   });
 }
 
+/**
+ * Post an agent's clarifying comment to the Slack channel referencing the ticket.
+ */
+export async function postAgentComment(
+  ticket: { ticketId: string; submitterName: string | null | undefined },
+  body: string,
+  authorName: string
+) {
+  return slackApi("chat.postMessage", {
+    channel: SLACK_CHANNEL,
+    text: `Agent question on ticket \`${ticket.ticketId}\`: ${body}`,
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `*Agent Question -- \`${ticket.ticketId}\`*\n*From:* ${authorName}\n\n${body}`,
+        },
+      },
+    ],
+  });
+}
+
+/**
+ * Post an admin/team reply to the Slack channel referencing the ticket.
+ */
+export async function postAdminReply(
+  ticket: { ticketId: string },
+  body: string,
+  authorName: string
+) {
+  return slackApi("chat.postMessage", {
+    channel: SLACK_CHANNEL,
+    text: `Team reply on ticket \`${ticket.ticketId}\`: ${body}`,
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `*Team Reply -- \`${ticket.ticketId}\`*\n*From:* ${authorName}\n\n${body}`,
+        },
+      },
+    ],
+  });
+}
+
 export async function testSlackConnection(): Promise<{ ok: boolean; botName?: string; error?: string }> {
   try {
     const authResult = await slackApi("auth.test", {});
