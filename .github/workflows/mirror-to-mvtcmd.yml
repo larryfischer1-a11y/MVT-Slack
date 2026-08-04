@@ -1,0 +1,149 @@
+name: One-Way Mirror to mvtcmd
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: '0 9 * * *'   # 04:00 ET (UTC-5) daily mirror
+    - cron: '0 10 * * *'  # 05:00 ET watchdog
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (no push)'
+        required: false
+        default: 'false'
+
+jobs:
+  mirror:
+    name: Mirror main → mvtcmd/MVT-Slack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source (larryfischer1-a11y/MVT-Slack)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Record source SHA
+        run: |
+          SOURCE_SHA=$(git rev-parse HEAD)
+          echo "SOURCE_SHA=$SOURCE_SHA" >> $GITHUB_ENV
+          echo "Source SHA: $SOURCE_SHA"
+
+      - name: Fetch destination SHA
+        env:
+          MVTCMD_MIRROR_TOKEN: ${{ secrets.MVTCMD_MIRROR_TOKEN }}
+        run: |
+          DEST_SHA=$(curl -s -H "Authorization: token $MVTCMD_MIRROR_TOKEN" \
+            "https://api.github.com/repos/mvtcmd/MVT-Slack/git/ref/heads/main" \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('object',{}).get('sha','NONE'))" 2>/dev/null || echo "NONE")
+          echo "DEST_SHA=$DEST_SHA" >> $GITHUB_ENV
+          echo "Destination SHA: $DEST_SHA"
+
+      - name: Check for unexpected destination commits (divergence guard)
+        env:
+          MVTCMD_MIRROR_TOKEN: ${{ secrets.MVTCMD_MIRROR_TOKEN }}
+        run: |
+          if [ "$DEST_SHA" = "NONE" ]; then
+            echo "Destination branch not found — will create on push."
+            exit 0
+          fi
+          git fetch --no-tags https://x-access-token:${MVTCMD_MIRROR_TOKEN}@github.com/mvtcmd/MVT-Slack.git main:refs/remotes/dest/main 2>&1 || true
+          if git merge-base --is-ancestor refs/remotes/dest/main HEAD; then
+            echo "DIVERGENCE_CHECK=PASS" >> $GITHUB_ENV
+            echo "Destination is an ancestor of source. Safe to mirror."
+          else
+            echo "DIVERGENCE_CHECK=FAIL" >> $GITHUB_ENV
+            echo "ERROR: Destination has commits not in source history. Failing closed."
+            exit 1
+          fi
+
+      - name: Compute checksum of source tree
+        run: |
+          SOURCE_CHECKSUM=$(find . -type f -not -path './.git/*' | sort | xargs sha256sum | sha256sum | awk '{print $1}')
+          echo "SOURCE_CHECKSUM=$SOURCE_CHECKSUM" >> $GITHUB_ENV
+          echo "Source tree checksum: $SOURCE_CHECKSUM"
+
+      - name: Push to mvtcmd/MVT-Slack
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          MVTCMD_MIRROR_TOKEN: ${{ secrets.MVTCMD_MIRROR_TOKEN }}
+        run: |
+          git remote add mvtcmd https://x-access-token:${MVTCMD_MIRROR_TOKEN}@github.com/mvtcmd/MVT-Slack.git
+          git push mvtcmd HEAD:main 2>&1
+          echo "Mirror push complete."
+
+      - name: Dry run notice
+        if: ${{ github.event.inputs.dry_run == 'true' }}
+        run: |
+          echo "DRY RUN — no push was made."
+          echo "Source SHA:      $SOURCE_SHA"
+          echo "Destination SHA: $DEST_SHA"
+          echo "Checksum:        $SOURCE_CHECKSUM"
+
+      - name: Verify destination SHA after push
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          MVTCMD_MIRROR_TOKEN: ${{ secrets.MVTCMD_MIRROR_TOKEN }}
+        run: |
+          sleep 3
+          POST_PUSH_SHA=$(curl -s -H "Authorization: token $MVTCMD_MIRROR_TOKEN" \
+            "https://api.github.com/repos/mvtcmd/MVT-MAC1/git/ref/heads/main" \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('object',{}).get('sha','NONE'))" 2>/dev/null || echo "NONE")
+          echo "POST_PUSH_SHA=$POST_PUSH_SHA" >> $GITHUB_ENV
+          if [ "$POST_PUSH_SHA" = "$SOURCE_SHA" ]; then
+            echo "Mirror verified. Source and destination SHAs match."
+          else
+            echo "ERROR: Post-push SHA mismatch. Source: $SOURCE_SHA | Destination: $POST_PUSH_SHA"
+            exit 1
+          fi
+
+      - name: Write mirror manifest
+        run: |
+          cat > mirror-manifest.json << EOF
+          {
+            "run_id": "${{ github.run_id }}",
+            "run_number": "${{ github.run_number }}",
+            "triggered_by": "${{ github.event_name }}",
+            "timestamp_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "source_repo": "larryfischer1-a11y/MVT-Slack",
+            "destination_repo": "mvtcmd/MVT-Slack",
+            "source_sha": "$SOURCE_SHA",
+            "destination_sha_before": "$DEST_SHA",
+            "destination_sha_after": "${POST_PUSH_SHA:-DRY_RUN}",
+            "source_checksum": "$SOURCE_CHECKSUM",
+            "dry_run": "${{ github.event.inputs.dry_run }}",
+            "status": "SUCCESS"
+          }
+          EOF
+          cat mirror-manifest.json
+
+      - name: Upload mirror manifest as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mirror-manifest-${{ github.run_number }}
+          path: mirror-manifest.json
+          retention-days: 90
+
+  watchdog:
+    name: Missed-Run Watchdog
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule'
+    needs: []
+    timeout-minutes: 5
+    steps:
+      - name: Check if today's mirror run completed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TODAY=$(date -u +%Y-%m-%d)
+          RUNS=$(gh api "repos/larryfischer1-a11y/MVT-Slack/actions/workflows/mirror-to-mvtcmd.yml/runs?per_page=5" \
+            --jq "[.workflow_runs[] | select(.created_at | startswith(\"$TODAY\")) | select(.conclusion == \"success\")] | length" 2>/dev/null || echo "0")
+          echo "Successful mirror runs today: $RUNS"
+          if [ "$RUNS" -eq "0" ]; then
+            echo "WATCHDOG ALERT: No successful mirror run found for $TODAY."
+            exit 1
+          else
+            echo "Watchdog check passed."
+          fi
