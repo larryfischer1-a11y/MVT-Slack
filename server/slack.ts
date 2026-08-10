@@ -257,3 +257,92 @@ export async function checkSlackBotStatus(): Promise<{ ok: boolean; botName?: st
     return { ok: false, error: err.message };
   }
 }
+
+/**
+ * Send a DM to the ticket submitter whenever an admin changes the ticket status.
+ * Called for every status transition except the initial creation.
+ */
+export async function sendStatusChangeDm(
+  slackUserId: string,
+  ticketId: string,
+  newStatus: string,
+  portalUrl: string
+) {
+  const statusLabel: Record<string, string> = {
+    pending: "Pending",
+    in_progress: "In Progress",
+    resolved: "Resolved",
+    closed: "Closed",
+    cancelled: "Cancelled",
+  };
+  const statusEmoji: Record<string, string> = {
+    pending: "⏳",
+    in_progress: "🔧",
+    resolved: "✅",
+    closed: "🔒",
+    cancelled: "❌",
+  };
+  const label = statusLabel[newStatus] ?? newStatus.toUpperCase();
+  const emoji = statusEmoji[newStatus] ?? "⚪";
+  const detailUrl = `${portalUrl}/ticket/${ticketId}`;
+  return slackApi("chat.postMessage", {
+    channel: slackUserId,
+    text: `Your MVT Listing request ${ticketId} status has been updated to ${label}.`,
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `${emoji} *Your MVT Listing request \`${ticketId}\` has been updated.*\n\n*New Status:* ${emoji} ${label}`,
+        },
+      },
+      {
+        type: "actions",
+        elements: [
+          {
+            type: "button",
+            text: { type: "plain_text", text: "View Ticket Details" },
+            url: detailUrl,
+            style: "primary",
+          },
+        ],
+      },
+    ],
+  });
+}
+
+/**
+ * Post the weekly digest summary to #listing-team-secure.
+ */
+export async function postWeeklyDigest(stats: {
+  opened: number;
+  resolved: number;
+  avgSatisfaction: string | null;
+  weekLabel: string;
+}) {
+  const satDisplay = stats.avgSatisfaction ? `${stats.avgSatisfaction}/5 ⭐` : "N/A";
+  return slackApi("chat.postMessage", {
+    channel: SLACK_CHANNEL,
+    text: `MVT Listing Team — Weekly Digest for ${stats.weekLabel}`,
+    blocks: [
+      {
+        type: "header",
+        text: { type: "plain_text", text: `📊 MVT Listing Weekly Digest — ${stats.weekLabel}` },
+      },
+      {
+        type: "section",
+        fields: [
+          { type: "mrkdwn", text: `*Tickets Opened:*\n${stats.opened}` },
+          { type: "mrkdwn", text: `*Tickets Resolved:*\n${stats.resolved}` },
+          { type: "mrkdwn", text: `*Avg Satisfaction:*\n${satDisplay}` },
+        ],
+      },
+      {
+        type: "context",
+        elements: [
+          { type: "mrkdwn", text: "Military Veteran Team — Listing Operations Command Center" },
+        ],
+      },
+    ],
+  });
+}

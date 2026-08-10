@@ -9,6 +9,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { slackRouter } from "../slackRoutes";
+import { weeklyDigestHandler } from "../scheduledHandlers";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -39,6 +40,8 @@ async function startServer() {
   registerOAuthRoutes(app);
   // Slack slash command and interaction endpoints
   app.use("/api/slack", slackRouter);
+  // Heartbeat cron callbacks — MUST be registered before tRPC and static fallthrough
+  app.post("/api/scheduled/weekly-digest", weeklyDigestHandler);
   // tRPC API
   app.use(
     "/api/trpc",

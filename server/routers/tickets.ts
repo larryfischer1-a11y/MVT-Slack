@@ -94,15 +94,20 @@ export const ticketsRouter = router({
     .mutation(async ({ input }) => {
       const ticket = await updateTicketStatus(input.ticketId, input.status, input.assignedTo);
       if (!ticket) throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
-      // If resolved, trigger survey DM via Slack
-      if (input.status === "resolved" && ticket.submitterSlackId) {
+      // Send DM to submitter on every status change
+      if (ticket.submitterSlackId) {
         try {
-          const { sendSurveyDm, postCompletionNotification } = await import("../slack");
-          const portalUrl = process.env.PORTAL_URL ?? process.env.VITE_FRONTEND_FORGE_API_URL ?? "https://mvt-listing-tickets.manus.space";
-          await postCompletionNotification(ticket as any);
-          await sendSurveyDm(ticket.submitterSlackId, ticket.ticketId, portalUrl);
+          const { sendStatusChangeDm, sendSurveyDm, postCompletionNotification } = await import("../slack");
+          const portalUrl = process.env.PORTAL_URL ?? "https://mvt-listing-tickets.manus.space";
+          // Always send a status-change DM
+          await sendStatusChangeDm(ticket.submitterSlackId, ticket.ticketId, input.status, portalUrl);
+          // If resolved, also send survey DM and post completion notification
+          if (input.status === "resolved") {
+            await postCompletionNotification(ticket as any);
+            await sendSurveyDm(ticket.submitterSlackId, ticket.ticketId, portalUrl);
+          }
         } catch (e: any) {
-          await logError({ source: "admin.updateStatus", message: `Survey DM failed: ${e.message}`, stack: e.stack });
+          await logError({ source: "admin.updateStatus", message: `Slack DM failed: ${e.message}`, stack: e.stack });
         }
       }
       return ticket;

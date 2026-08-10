@@ -1,5 +1,6 @@
 import { useState, useCallback } from "react";
 import { trpc } from "@/lib/trpc";
+import { Link } from "wouter";
 import { MVTHeader } from "@/components/MVTHeader";
 import { PriorityBadge } from "@/components/PriorityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -364,6 +365,13 @@ function TicketCard({
       {ticket.propertyAddress && (
         <div className="text-xs text-muted-foreground truncate">{ticket.propertyAddress}</div>
       )}
+      <div className="pt-1 border-t border-border/20">
+        <Link href={`/ticket/${ticket.ticketId}`}>
+          <a className="label-military text-[10px] text-primary hover:text-primary/80 transition-colors">
+            VIEW DETAILS →
+          </a>
+        </Link>
+      </div>
     </div>
   );
 }

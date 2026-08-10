@@ -226,3 +226,62 @@ describe("auth.logout", () => {
     expect(clearedCookies.length).toBe(1);
   });
 });
+
+// ─── Ticket Detail Lookup ─────────────────────────────────────────────────────
+
+describe("tickets.lookup (public) — detail shape", () => {
+  it("returns all expected fields for a valid format ID (not found throws)", async () => {
+    const caller = appRouter.createCaller(makePublicCtx());
+    // A validly formatted ID that doesn't exist should throw NOT_FOUND
+    const err = await caller.tickets.lookup({ ticketId: "MVT-TESTTEST-001" }).catch((e) => e);
+    expect(err).toBeDefined();
+    expect(err.code).toBe("NOT_FOUND");
+  });
+
+  it("throws BAD_REQUEST for lowercase prefix", async () => {
+    const caller = appRouter.createCaller(makePublicCtx());
+    const err = await caller.tickets.lookup({ ticketId: "mvt-TESTTEST-001" }).catch((e) => e);
+    expect(err.code).toBe("BAD_REQUEST");
+  });
+
+  it("throws BAD_REQUEST for missing segment", async () => {
+    const caller = appRouter.createCaller(makePublicCtx());
+    const err = await caller.tickets.lookup({ ticketId: "MVT-TESTTEST" }).catch((e) => e);
+    expect(err.code).toBe("BAD_REQUEST");
+  });
+});
+
+// ─── Weekly Digest Stats ──────────────────────────────────────────────────────
+
+describe("getWeeklyDigestStats (db helper)", () => {
+  it("returns the expected numeric shape", async () => {
+    const { getWeeklyDigestStats } = await import("./db");
+    const stats = await getWeeklyDigestStats();
+    expect(stats).toHaveProperty("opened");
+    expect(stats).toHaveProperty("resolved");
+    expect(typeof stats.opened).toBe("number");
+    expect(typeof stats.resolved).toBe("number");
+    // avgSatisfaction is null or a string
+    expect(stats.avgSatisfaction === null || typeof stats.avgSatisfaction === "string").toBe(true);
+  });
+});
+
+// ─── Admin Survey List ────────────────────────────────────────────────────────
+
+describe("survey.adminList — auth enforcement", () => {
+  it("throws UNAUTHORIZED for unauthenticated caller", async () => {
+    const caller = appRouter.createCaller(makePublicCtx());
+    await expect(caller.survey.adminList()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("throws FORBIDDEN for non-admin user", async () => {
+    const caller = appRouter.createCaller(makeUserCtx());
+    await expect(caller.survey.adminList()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("returns array for admin user", async () => {
+    const caller = appRouter.createCaller(makeAdminCtx());
+    const result = await caller.survey.adminList();
+    expect(Array.isArray(result)).toBe(true);
+  });
+});

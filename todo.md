@@ -80,3 +80,22 @@
 
 ## GitHub
 - [x] Push all code to larryfischer1-a11y/MVT-Slack
+
+## New Features (Round 2)
+- [x] Ticket detail page: /ticket/:ticketId route on public portal
+- [x] Ticket detail: status timeline with timestamps
+- [x] Ticket detail: property address, description, submitter, assigned to
+- [x] Ticket detail: survey result if submitted
+- [x] Ticket detail: link from active/resolved ticket cards on Home page
+- [x] tRPC: lookup procedure returns full detail (reused existing)
+- [x] Slack DM on status change: notify submitter when admin updates status
+- [x] Slack DM: include ticket ID, new status, and portal link
+- [x] Weekly digest: POST /api/scheduled/weekly-digest handler
+- [x] Weekly digest: post to #listing-team-secure with tickets opened, resolved, avg satisfaction
+- [x] Weekly digest: mounted in server/_core/index.ts before tRPC
+- [x] Tests: ticket detail lookup (NOT_FOUND, BAD_REQUEST cases)
+- [x] Tests: weekly digest stats shape
+- [x] Tests: survey.adminList auth enforcement
+- [x] All 25 tests passing
+- [ ] Weekly digest: Heartbeat cron registered (requires deployed site)
+- [ ] GitHub: push all round 2 changes

@@ -265,3 +265,38 @@ export async function getMaintenanceStatus() {
     message: message ?? "System is under maintenance.",
   };
 }
+
+// ─── Weekly Digest Stats ─────────────────────────────────────────────────────
+
+/**
+ * Returns ticket and survey stats for the past 7 days, used by the weekly digest cron.
+ */
+export async function getWeeklyDigestStats() {
+  const db = await getDb();
+  if (!db) return { opened: 0, resolved: 0, avgSatisfaction: null };
+
+  const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+  const [openedRow] = await db
+    .select({ count: count() })
+    .from(tickets)
+    .where(gte(tickets.createdAt, oneWeekAgo));
+
+  const [resolvedRow] = await db
+    .select({ count: count() })
+    .from(tickets)
+    .where(
+      sql`${tickets.status} IN ('resolved', 'closed') AND ${tickets.resolvedAt} >= ${oneWeekAgo}`
+    );
+
+  const [satisfactionRow] = await db
+    .select({ avg: avg(surveys.rating) })
+    .from(surveys)
+    .where(gte(surveys.submittedAt, oneWeekAgo));
+
+  return {
+    opened: openedRow?.count ?? 0,
+    resolved: resolvedRow?.count ?? 0,
+    avgSatisfaction: satisfactionRow?.avg ? Number(satisfactionRow.avg).toFixed(2) : null,
+  };
+}
