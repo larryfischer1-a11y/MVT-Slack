@@ -10,6 +10,30 @@ import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { slackRouter } from "../slackRoutes";
 import { weeklyDigestHandler } from "../scheduledHandlers";
+import { getDb } from "../db";
+
+async function runStartupMigrations() {
+  try {
+    const db = await getDb();
+    if (!db) return;
+    // Create ticket_messages table if it doesn't exist (migration for comment feed feature)
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS ticket_messages (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        ticketId VARCHAR(32) NOT NULL,
+        authorRole ENUM('agent', 'admin') NOT NULL,
+        authorName VARCHAR(255),
+        body TEXT NOT NULL,
+        isInternal INT NOT NULL DEFAULT 0,
+        createdAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_ticket_messages_ticketId (ticketId)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+    console.log("[Migration] ticket_messages table ready");
+  } catch (err) {
+    console.error("[Migration] startup migration failed:", err);
+  }
+}
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -31,6 +55,9 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 }
 
 async function startServer() {
+  // Run startup migrations before accepting traffic
+  await runStartupMigrations();
+
   const app = express();
   const server = createServer(app);
   // Configure body parser with larger size limit for file uploads

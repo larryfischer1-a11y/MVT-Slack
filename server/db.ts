@@ -5,9 +5,11 @@ import {
   InsertErrorLog,
   InsertSurvey,
   InsertTicket,
+  InsertTicketMessage,
   InsertUser,
   surveys,
   systemSettings,
+  ticketMessages,
   tickets,
   users,
 } from "../drizzle/schema";
@@ -198,6 +200,31 @@ export async function getMetrics() {
     avgTurnaround: turnaround?.avg ?? null,
     satisfaction: satisfaction?.avg ? Number(satisfaction.avg).toFixed(1) : null,
   };
+}
+
+// ─── Ticket Message Helpers ──────────────────────────────────────────────────
+
+export async function addTicketMessage(data: InsertTicketMessage) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  await db.insert(ticketMessages).values(data);
+  const [msg] = await db
+    .select()
+    .from(ticketMessages)
+    .where(eq(ticketMessages.ticketId, data.ticketId))
+    .orderBy(desc(ticketMessages.createdAt))
+    .limit(1);
+  return msg;
+}
+
+export async function getTicketMessages(ticketId: string) {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select()
+    .from(ticketMessages)
+    .where(eq(ticketMessages.ticketId, ticketId))
+    .orderBy(ticketMessages.createdAt);
 }
 
 // ─── Survey Helpers ──────────────────────────────────────────────────────────

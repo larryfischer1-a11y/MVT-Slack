@@ -1,0 +1,20 @@
+name: Mirror to mvtcmd
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Push to mvtcmd mirror
+        env:
+          MVTCMD_MIRROR_TOKEN1: ${{ secrets.MVTCMD_MIRROR_TOKEN1 }}
+        run: |
+          git config --global --unset-all http.https://github.com/.extraheader || true
+          git config --local --unset-all http.https://github.com/.extraheader || true
+          git remote add mvtcmd https://x-access-token:${MVTCMD_MIRROR_TOKEN1}@github.com/mvtcmd/${GITHUB_REPOSITORY#*/}.git
+          GIT_CONFIG_NOSYSTEM=1 git -c credential.helper='' -c http.extraheader='' push mvtcmd main --force

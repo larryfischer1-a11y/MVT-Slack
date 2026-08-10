@@ -71,6 +71,21 @@ export const surveys = mysqlTable("surveys", {
 export type Survey = typeof surveys.$inferSelect;
 export type InsertSurvey = typeof surveys.$inferInsert;
 
+// ─── Ticket Messages ────────────────────────────────────────────────────────
+
+export const ticketMessages = mysqlTable("ticket_messages", {
+  id: int("id").autoincrement().primaryKey(),
+  ticketId: varchar("ticketId", { length: 32 }).notNull(),
+  authorRole: mysqlEnum("authorRole", ["agent", "admin"]).notNull(),
+  authorName: varchar("authorName", { length: 255 }),
+  body: text("body").notNull(),
+  isInternal: int("isInternal").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type TicketMessage = typeof ticketMessages.$inferSelect;
+export type InsertTicketMessage = typeof ticketMessages.$inferInsert;
+
 // ─── Error Logs ──────────────────────────────────────────────────────────────
 
 export const errorLogs = mysqlTable("error_logs", {

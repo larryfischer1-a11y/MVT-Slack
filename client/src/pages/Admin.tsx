@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { startLogin } from "@/const";
@@ -22,6 +22,13 @@ import {
   Slack,
   Lock,
   Star,
+  MessageSquare,
+  Send,
+  ChevronDown,
+  ChevronUp,
+  User,
+  Users,
+  EyeOff,
 } from "lucide-react";
 
 const TABS = ["queue", "health", "settings", "errors"] as const;
@@ -107,10 +114,199 @@ export default function Admin() {
   );
 }
 
+// ── Admin Comment Feed ────────────────────────────────────────────────────────
+
+function AdminCommentFeed({ ticketId, ticketStatus }: { ticketId: string; ticketStatus: string }) {
+  const [body, setBody] = useState("");
+  const [isInternal, setIsInternal] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const utils = trpc.useUtils();
+
+  const { data: messages, isLoading } = trpc.tickets.adminGetMessages.useQuery(
+    { ticketId },
+    { refetchInterval: 15_000 }
+  );
+
+  const addMessage = trpc.tickets.adminAddMessage.useMutation({
+    onSuccess: () => {
+      setBody("");
+      utils.tickets.adminGetMessages.invalidate({ ticketId });
+      toast.success(isInternal ? "Internal note saved." : "Reply sent to agent and posted in Slack.");
+    },
+    onError: (err) => toast.error(err.message ?? "Failed to send message."),
+  });
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const isClosed =
+    ticketStatus === "resolved" ||
+    ticketStatus === "closed" ||
+    ticketStatus === "cancelled";
+
+  const handleSend = () => {
+    const trimmed = body.trim();
+    if (!trimmed) return;
+    addMessage.mutate({ ticketId, body: trimmed, isInternal });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  return (
+    <div className="mt-4 pt-4 border-t border-border/40 space-y-3">
+      <div className="flex items-center gap-2 label-military text-primary text-xs">
+        <MessageSquare className="h-3.5 w-3.5" />
+        Ticket Discussion
+        <span className="text-muted-foreground ml-auto text-[10px]">Auto-refresh: 15s</span>
+      </div>
+
+      {/* Message thread */}
+      <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+        {isLoading && (
+          <p className="text-xs text-muted-foreground text-center py-3">Loading messages...</p>
+        )}
+        {!isLoading && (!messages || messages.length === 0) && (
+          <div className="text-center py-4 text-muted-foreground">
+            <MessageSquare className="h-5 w-5 mx-auto mb-1.5 opacity-30" />
+            <p className="text-xs label-military">No messages yet.</p>
+          </div>
+        )}
+        {messages?.map((msg) => {
+          const isAdmin = msg.authorRole === "admin";
+          const isInternalNote = Boolean(msg.isInternal);
+          return (
+            <div
+              key={msg.id}
+              className={`flex gap-2 ${isAdmin ? "flex-row-reverse" : "flex-row"}`}
+            >
+              <div
+                className={`flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center ${
+                  isAdmin
+                    ? isInternalNote
+                      ? "bg-yellow-500/20 text-yellow-400"
+                      : "bg-primary/20 text-primary"
+                    : "bg-secondary text-muted-foreground"
+                }`}
+              >
+                {isAdmin ? (
+                  isInternalNote ? <EyeOff className="h-3 w-3" /> : <Users className="h-3 w-3" />
+                ) : (
+                  <User className="h-3 w-3" />
+                )}
+              </div>
+              <div
+                className={`max-w-[80%] rounded-lg px-3 py-2 text-xs ${
+                  isAdmin
+                    ? isInternalNote
+                      ? "bg-yellow-900/20 border border-yellow-700/40 text-yellow-100/80"
+                      : "bg-primary/15 border border-primary/30 text-foreground"
+                    : "bg-secondary/60 border border-border text-foreground"
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="label-military text-[9px] text-muted-foreground">
+                    {msg.authorName ?? (isAdmin ? "MVT Team" : "Agent")}
+                    {isInternalNote && (
+                      <span className="ml-1 text-yellow-500/70">(internal)</span>
+                    )}
+                  </span>
+                  <span className="text-[9px] text-muted-foreground/50 ml-auto">
+                    {new Date(msg.createdAt).toLocaleString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </div>
+                <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
+              </div>
+            </div>
+          );
+        })}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Input area */}
+      {!isClosed && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Switch
+                checked={isInternal}
+                onCheckedChange={setIsInternal}
+                className="scale-75"
+              />
+              <span className="text-xs label-military text-muted-foreground flex items-center gap-1">
+                <EyeOff className="h-3 w-3" />
+                Internal Note
+              </span>
+            </div>
+            {!isInternal && (
+              <span className="text-[10px] text-muted-foreground">
+                Reply will be visible to agent and posted in Slack
+              </span>
+            )}
+            {isInternal && (
+              <span className="text-[10px] text-yellow-500/70">
+                Internal note — only visible to admins, not posted to Slack
+              </span>
+            )}
+          </div>
+          <div className="flex gap-2 items-end">
+            <Textarea
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                isInternal
+                  ? "Write an internal note (not visible to agent)..."
+                  : "Reply to agent... (Ctrl+Enter to send)"
+              }
+              className={`bg-input border-border text-foreground text-xs resize-none min-h-[60px] ${
+                isInternal ? "border-yellow-700/50" : ""
+              }`}
+              disabled={addMessage.isPending}
+            />
+            <Button
+              onClick={handleSend}
+              disabled={!body.trim() || addMessage.isPending}
+              size="sm"
+              className={`h-10 px-3 label-military ${
+                isInternal
+                  ? "bg-yellow-700/80 text-yellow-100 hover:bg-yellow-700"
+                  : "bg-primary text-primary-foreground hover:bg-primary/90"
+              }`}
+            >
+              {addMessage.isPending ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Send className="h-3.5 w-3.5" />
+              )}
+            </Button>
+          </div>
+        </div>
+      )}
+      {isClosed && (
+        <p className="text-xs text-muted-foreground text-center label-military">
+          Ticket is {ticketStatus}. No new messages.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ── Queue Tab ────────────────────────────────────────────────────────────────
 
 function QueueTab({ statusFilter, setStatusFilter }: { statusFilter: string; setStatusFilter: (v: string) => void }) {
   const [assignInputs, setAssignInputs] = useState<Record<number, string>>({});
+  const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
 
   const utils = trpc.useUtils();
   const { data: tickets, isLoading, refetch } = trpc.tickets.adminList.useQuery(
@@ -135,6 +331,18 @@ function QueueTab({ statusFilter, setStatusFilter }: { statusFilter: string; set
     },
     onError: (e) => toast.error(e.message),
   });
+
+  // Sort resolved tickets most recent first within the returned list
+  const sortedTickets = tickets
+    ? [...tickets].sort((a, b) => {
+        if (a.status === "resolved" && b.status !== "resolved") return 1;
+        if (b.status === "resolved" && a.status !== "resolved") return -1;
+        if (a.status === "resolved" && b.status === "resolved") {
+          return new Date(b.resolvedAt ?? b.createdAt).getTime() - new Date(a.resolvedAt ?? a.createdAt).getTime();
+        }
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      })
+    : tickets;
 
   return (
     <div className="space-y-4">
@@ -162,7 +370,7 @@ function QueueTab({ statusFilter, setStatusFilter }: { statusFilter: string; set
 
       {isLoading ? (
         <div className="flex justify-center py-12"><RefreshCw className="h-8 w-8 text-primary animate-spin" /></div>
-      ) : tickets?.length === 0 ? (
+      ) : sortedTickets?.length === 0 ? (
         <div className="glass-card rounded-xl p-8 text-center text-muted-foreground">
           <CheckCircle2 className="h-10 w-10 mx-auto mb-3 text-green-500/50" />
           <p className="label-military">No tickets found</p>
@@ -173,80 +381,109 @@ function QueueTab({ statusFilter, setStatusFilter }: { statusFilter: string; set
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border/50 bg-secondary/30">
-                  {["Ticket ID", "Type", "Priority", "Status", "Submitter", "Assigned To", "Created", "Actions"].map((h) => (
+                  {["", "Ticket ID", "Type", "Priority", "Status", "Submitter", "Assigned To", "Created", "Actions"].map((h) => (
                     <th key={h} className="label-military text-muted-foreground text-left px-4 py-3 text-[10px]">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {tickets?.map((t) => (
-                  <tr key={t.id} className="border-b border-border/30 hover:bg-secondary/20 transition-colors">
-                    <td className="px-4 py-3 ticket-id text-xs">{t.ticketId}</td>
-                    <td className="px-4 py-3 text-foreground/80 text-xs max-w-[160px] truncate">{t.requestType}</td>
-                    <td className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
-                    <td className="px-4 py-3"><StatusBadge status={t.status} /></td>
-                    <td className="px-4 py-3 text-foreground/70 text-xs">{t.submitterName ?? "—"}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={assignInputs[t.id] !== undefined ? assignInputs[t.id] : (t.assignedTo ?? "")}
-                          onChange={(e) => setAssignInputs((prev) => ({ ...prev, [t.id]: e.target.value }))}
-                          placeholder="Assign..."
-                          className="text-xs bg-input border border-border rounded px-2 py-0.5 text-foreground w-20 focus:outline-none focus:border-primary"
-                        />
-                        {assignInputs[t.id] !== undefined && assignInputs[t.id] !== (t.assignedTo ?? "") && (
+                {sortedTickets?.map((t) => {
+                  const isExpanded = expandedTicketId === t.ticketId;
+                  return (
+                    <>
+                      <tr
+                        key={t.id}
+                        className={`border-b border-border/30 hover:bg-secondary/20 transition-colors ${isExpanded ? "bg-secondary/30" : ""}`}
+                      >
+                        {/* Expand toggle */}
+                        <td className="px-2 py-3">
                           <button
-                            onClick={() => {
-                              assign.mutate({ ticketId: t.ticketId, assignedTo: assignInputs[t.id]! });
-                              setAssignInputs((prev) => { const n = { ...prev }; delete n[t.id]; return n; });
-                            }}
-                            className="text-[10px] label-military text-primary hover:text-primary/80 whitespace-nowrap"
+                            onClick={() => setExpandedTicketId(isExpanded ? null : t.ticketId)}
+                            className="text-muted-foreground hover:text-primary transition-colors"
+                            title={isExpanded ? "Collapse discussion" : "Open discussion"}
                           >
-                            SAVE
+                            {isExpanded ? (
+                              <ChevronUp className="h-4 w-4" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4" />
+                            )}
                           </button>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground text-xs">
-                      {new Date(t.createdAt).toLocaleDateString()}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex gap-1">
-                        {t.status === "pending" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-xs h-6 px-2 border-blue-700/50 text-blue-400 hover:bg-blue-900/30"
-                            onClick={() => updateStatus.mutate({ ticketId: t.ticketId, status: "in_progress" })}
-                          >
-                            Start
-                          </Button>
-                        )}
-                        {(t.status === "pending" || t.status === "in_progress") && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-xs h-6 px-2 border-green-700/50 text-green-400 hover:bg-green-900/30"
-                            onClick={() => updateStatus.mutate({ ticketId: t.ticketId, status: "resolved" })}
-                          >
-                            Resolve
-                          </Button>
-                        )}
-                        {t.status !== "closed" && t.status !== "cancelled" && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-xs h-6 px-2 border-gray-600/50 text-gray-400 hover:bg-gray-800/30"
-                            onClick={() => updateStatus.mutate({ ticketId: t.ticketId, status: "closed" })}
-                          >
-                            Close
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                        </td>
+                        <td className="px-4 py-3 ticket-id text-xs">{t.ticketId}</td>
+                        <td className="px-4 py-3 text-foreground/80 text-xs max-w-[160px] truncate">{t.requestType}</td>
+                        <td className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
+                        <td className="px-4 py-3"><StatusBadge status={t.status} /></td>
+                        <td className="px-4 py-3 text-foreground/70 text-xs">{t.submitterName ?? "—"}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={assignInputs[t.id] !== undefined ? assignInputs[t.id] : (t.assignedTo ?? "")}
+                              onChange={(e) => setAssignInputs((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                              placeholder="Assign..."
+                              className="text-xs bg-input border border-border rounded px-2 py-0.5 text-foreground w-20 focus:outline-none focus:border-primary"
+                            />
+                            {assignInputs[t.id] !== undefined && assignInputs[t.id] !== (t.assignedTo ?? "") && (
+                              <button
+                                onClick={() => {
+                                  assign.mutate({ ticketId: t.ticketId, assignedTo: assignInputs[t.id]! });
+                                  setAssignInputs((prev) => { const n = { ...prev }; delete n[t.id]; return n; });
+                                }}
+                                className="text-[10px] label-military text-primary hover:text-primary/80 whitespace-nowrap"
+                              >
+                                SAVE
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-muted-foreground text-xs">
+                          {new Date(t.createdAt).toLocaleDateString()}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex gap-1">
+                            {t.status === "pending" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-xs h-6 px-2 border-blue-700/50 text-blue-400 hover:bg-blue-900/30"
+                                onClick={() => updateStatus.mutate({ ticketId: t.ticketId, status: "in_progress" })}
+                              >
+                                Start
+                              </Button>
+                            )}
+                            {(t.status === "pending" || t.status === "in_progress") && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-xs h-6 px-2 border-green-700/50 text-green-400 hover:bg-green-900/30"
+                                onClick={() => updateStatus.mutate({ ticketId: t.ticketId, status: "resolved" })}
+                              >
+                                Resolve
+                              </Button>
+                            )}
+                            {t.status !== "closed" && t.status !== "cancelled" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-xs h-6 px-2 border-gray-600/50 text-gray-400 hover:bg-gray-800/30"
+                                onClick={() => updateStatus.mutate({ ticketId: t.ticketId, status: "closed" })}
+                              >
+                                Close
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr key={`${t.id}-discussion`} className="bg-secondary/10 border-b border-border/30">
+                          <td colSpan={9} className="px-6 py-4">
+                            <AdminCommentFeed ticketId={t.ticketId} ticketStatus={t.status} />
+                          </td>
+                        </tr>
+                      )}
+                    </>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -398,8 +635,6 @@ function SettingsTab() {
   );
 }
 
-// ── Errors Tab ───────────────────────────────────────────────────────────────
-
 // ── Surveys Tab ──────────────────────────────────────────────────────────────
 
 function SurveysTab() {
@@ -465,6 +700,8 @@ function SurveysTab() {
     </div>
   );
 }
+
+// ── Errors Tab ───────────────────────────────────────────────────────────────
 
 function ErrorsTab() {
   const { data: logs, isLoading, refetch } = trpc.tickets.adminGetErrorLogs.useQuery({ limit: 100 });

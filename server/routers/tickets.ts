@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
+  addTicketMessage,
   createTicket,
   getActiveTickets,
   getErrorLogs,
@@ -10,6 +11,7 @@ import {
   getQueueByStatus,
   getResolvedTickets,
   getTicketById,
+  getTicketMessages,
   listTickets,
   setSetting,
   updateTicketStatus,
@@ -69,6 +71,76 @@ export const ticketsRouter = router({
   maintenanceStatus: publicProcedure.query(async () => {
     return getMaintenanceStatus();
   }),
+
+  // ── Public Comment Feed ───────────────────────────────────────────────────
+
+  /**
+   * Get all non-internal messages for a ticket (visible to agents on the public page).
+   */
+  getMessages: publicProcedure
+    .input(z.object({ ticketId: z.string() }))
+    .query(async ({ input }) => {
+      if (!TICKET_ID_REGEX.test(input.ticketId)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid ticket ID format" });
+      }
+      const ticket = await getTicketById(input.ticketId);
+      if (!ticket) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+      }
+      const messages = await getTicketMessages(input.ticketId);
+      // Agents only see non-internal messages
+      return messages.filter((m) => !m.isInternal);
+    }),
+
+  /**
+   * Agent posts a clarifying question or comment on their ticket.
+   * No login required — ticket ID is the auth token.
+   */
+  addAgentMessage: publicProcedure
+    .input(
+      z.object({
+        ticketId: z.string(),
+        body: z.string().min(1).max(2000),
+        authorName: z.string().max(255).optional(),
+      })
+    )
+    .mutation(async ({ input }) => {
+      if (!TICKET_ID_REGEX.test(input.ticketId)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid ticket ID format" });
+      }
+      const ticket = await getTicketById(input.ticketId);
+      if (!ticket) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+      }
+      if (ticket.status === "resolved" || ticket.status === "closed" || ticket.status === "cancelled") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Cannot add messages to a closed or resolved ticket.",
+        });
+      }
+
+      const msg = await addTicketMessage({
+        ticketId: input.ticketId,
+        authorRole: "agent",
+        authorName: input.authorName ?? ticket.submitterName ?? "Agent",
+        body: input.body,
+        isInternal: 0,
+      });
+
+      // Notify the team in Slack if the ticket has a thread
+      try {
+        const { postAgentComment } = await import("../slack");
+        await postAgentComment(ticket, input.body, input.authorName ?? ticket.submitterName ?? "Agent");
+      } catch (e: any) {
+        await logError({
+          source: "tickets.addAgentMessage",
+          message: `Slack notification failed: ${e.message}`,
+          stack: e.stack,
+        });
+      }
+
+      return msg;
+    }),
 
   // ── Admin ─────────────────────────────────────────────────────────────────
 
@@ -157,5 +229,65 @@ export const ticketsRouter = router({
     .input(z.object({ limit: z.number().min(1).max(500).optional() }).optional())
     .query(async ({ input }) => {
       return getErrorLogs(input?.limit ?? 100);
+    }),
+
+  /**
+   * Admin/team posts a reply to an agent on a ticket.
+   * Saves to DB and also posts to the Slack channel thread.
+   */
+  adminAddMessage: adminProcedure
+    .input(
+      z.object({
+        ticketId: z.string(),
+        body: z.string().min(1).max(2000),
+        isInternal: z.boolean().optional().default(false),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      if (!TICKET_ID_REGEX.test(input.ticketId)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid ticket ID format" });
+      }
+      const ticket = await getTicketById(input.ticketId);
+      if (!ticket) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+      }
+
+      const authorName = ctx.user.name ?? ctx.user.email ?? "Team Member";
+
+      const msg = await addTicketMessage({
+        ticketId: input.ticketId,
+        authorRole: "admin",
+        authorName,
+        body: input.body,
+        isInternal: input.isInternal ? 1 : 0,
+      });
+
+      // Post to Slack channel thread if not internal
+      if (!input.isInternal) {
+        try {
+          const { postAdminReply } = await import("../slack");
+          await postAdminReply(ticket, input.body, authorName);
+        } catch (e: any) {
+          await logError({
+            source: "tickets.adminAddMessage",
+            message: `Slack reply failed: ${e.message}`,
+            stack: e.stack,
+          });
+        }
+      }
+
+      return msg;
+    }),
+
+  /**
+   * Get all messages for a ticket (admin sees internal notes too).
+   */
+  adminGetMessages: adminProcedure
+    .input(z.object({ ticketId: z.string() }))
+    .query(async ({ input }) => {
+      if (!TICKET_ID_REGEX.test(input.ticketId)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid ticket ID format" });
+      }
+      return getTicketMessages(input.ticketId);
     }),
 });

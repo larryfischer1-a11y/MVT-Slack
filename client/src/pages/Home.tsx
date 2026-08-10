@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { Link } from "wouter";
 import { MVTHeader } from "@/components/MVTHeader";
@@ -6,6 +6,8 @@ import { PriorityBadge } from "@/components/PriorityBadge";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "sonner";
 import {
   Search,
   Activity,
@@ -22,6 +24,10 @@ import {
   Settings,
   XCircle,
   CheckSquare,
+  MessageSquare,
+  Send,
+  User,
+  Users,
 } from "lucide-react";
 
 const TICKET_ID_REGEX = /^MVT-[A-Z0-9]{8}-\d{3}$/;
@@ -35,6 +41,160 @@ const REQUEST_TYPE_ICONS: Record<string, React.ReactNode> = {
   "Closed Listing": <CheckSquare className="h-4 w-4" />,
   "Cancelled Listing": <XCircle className="h-4 w-4" />,
 };
+
+// ─── Comment Feed Component ───────────────────────────────────────────────────
+
+function CommentFeed({ ticketId, ticketStatus }: { ticketId: string; ticketStatus: string }) {
+  const [body, setBody] = useState("");
+  const [authorName, setAuthorName] = useState("");
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const utils = trpc.useUtils();
+
+  const { data: messages, isLoading } = trpc.tickets.getMessages.useQuery(
+    { ticketId },
+    { refetchInterval: 15_000 }
+  );
+
+  const addMessage = trpc.tickets.addAgentMessage.useMutation({
+    onSuccess: () => {
+      setBody("");
+      utils.tickets.getMessages.invalidate({ ticketId });
+      toast.success("Message sent to the team.");
+    },
+    onError: (err) => {
+      toast.error(err.message ?? "Failed to send message.");
+    },
+  });
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const isClosed =
+    ticketStatus === "resolved" ||
+    ticketStatus === "closed" ||
+    ticketStatus === "cancelled";
+
+  const handleSend = () => {
+    const trimmed = body.trim();
+    if (!trimmed) return;
+    addMessage.mutate({ ticketId, body: trimmed, authorName: authorName.trim() || undefined });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  return (
+    <div className="mt-5 pt-4 border-t border-border/50 space-y-4">
+      <div className="flex items-center gap-2 label-military text-primary text-xs">
+        <MessageSquare className="h-3.5 w-3.5" />
+        Ticket Discussion
+        <span className="text-muted-foreground ml-auto text-[10px]">Auto-refresh: 15s</span>
+      </div>
+
+      {/* Message thread */}
+      <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+        {isLoading && (
+          <p className="text-xs text-muted-foreground text-center py-4">Loading messages...</p>
+        )}
+        {!isLoading && (!messages || messages.length === 0) && (
+          <div className="text-center py-6 text-muted-foreground">
+            <MessageSquare className="h-6 w-6 mx-auto mb-2 opacity-30" />
+            <p className="text-xs label-military">No messages yet. Ask the team a question below.</p>
+          </div>
+        )}
+        {messages?.map((msg) => {
+          const isAdmin = msg.authorRole === "admin";
+          return (
+            <div
+              key={msg.id}
+              className={`flex gap-2.5 ${isAdmin ? "flex-row-reverse" : "flex-row"}`}
+            >
+              <div
+                className={`flex-shrink-0 w-7 h-7 rounded-full flex items-center justify-center ${
+                  isAdmin ? "bg-primary/20 text-primary" : "bg-secondary text-muted-foreground"
+                }`}
+              >
+                {isAdmin ? <Users className="h-3.5 w-3.5" /> : <User className="h-3.5 w-3.5" />}
+              </div>
+              <div
+                className={`max-w-[80%] rounded-xl px-3.5 py-2.5 text-sm ${
+                  isAdmin
+                    ? "bg-primary/15 border border-primary/30 text-foreground"
+                    : "bg-secondary/60 border border-border text-foreground"
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-1">
+                  <span className="label-military text-[10px] text-muted-foreground">
+                    {msg.authorName ?? (isAdmin ? "MVT Team" : "Agent")}
+                  </span>
+                  <span className="text-[9px] text-muted-foreground/60 ml-auto">
+                    {new Date(msg.createdAt).toLocaleString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </div>
+                <p className="whitespace-pre-wrap leading-relaxed">{msg.body}</p>
+              </div>
+            </div>
+          );
+        })}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Input area */}
+      {!isClosed && (
+        <div className="space-y-2">
+          <Input
+            value={authorName}
+            onChange={(e) => setAuthorName(e.target.value)}
+            placeholder="Your name (optional)"
+            className="bg-input border-border text-foreground text-sm h-8"
+          />
+          <div className="flex gap-2 items-end">
+            <Textarea
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Ask the team a clarifying question... (Ctrl+Enter to send)"
+              className="bg-input border-border text-foreground text-sm resize-none min-h-[72px]"
+              disabled={addMessage.isPending}
+            />
+            <Button
+              onClick={handleSend}
+              disabled={!body.trim() || addMessage.isPending}
+              size="sm"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-3"
+            >
+              {addMessage.isPending ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+            </Button>
+          </div>
+          <p className="text-[10px] text-muted-foreground">
+            Your message will be sent to the MVT team and also posted in Slack.
+          </p>
+        </div>
+      )}
+      {isClosed && (
+        <p className="text-xs text-muted-foreground text-center label-military">
+          This ticket is {ticketStatus}. No new messages can be added.
+        </p>
+      )}
+    </div>
+  );
+}
+
+// ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function Home() {
   const [lookupInput, setLookupInput] = useState("");
@@ -173,6 +333,12 @@ export default function Home() {
                   </div>
                 )}
               </div>
+
+              {/* Comment Feed */}
+              <CommentFeed
+                ticketId={lookedUpTicket.ticketId}
+                ticketStatus={lookedUpTicket.status}
+              />
             </div>
           )}
         </section>
